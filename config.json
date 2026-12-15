@@ -1,0 +1,14 @@
+{
+    "raw": "/path/to/sub-01_task-example_raw.fif",
+    "filter": "1,100",
+    "bad_percent": 30,
+    "flat_enabled": true,
+    "ptp_enabled": true,
+    "ptp_eeg": 0.0005,
+    "steps_enabled": true,
+    "muscle_enabled": true,
+    "lof_enabled": false,
+    "blink_enabled": true,
+    "eog_channels": "",
+    "cardiac_enabled": false
+}
