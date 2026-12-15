@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/brainlife/abcd-spec"><img src="https://img.shields.io/badge/ABCD_Spec-v1.1-green.svg" alt="ABCD Spec v1.1"></a>
-  <a href="https://brainlife.io/app/APP_ID"><img src="https://img.shields.io/badge/Brainlife-APP_ID-blue.svg" alt="Run on brainlife.io"></a>
+  <a href="https://brainlife.io/app/6b21b0aa42aac8c923cdb5f5"><img src="https://img.shields.io/badge/Brainlife-app-blue.svg" alt="Run on brainlife.io"></a>
   <a href="license.txt"><img src="https://img.shields.io/badge/License-AGPL--3.0-lightgrey.svg" alt="License"></a>
 </p>
 
@@ -24,7 +24,7 @@ Runs a set of artifact detectors on continuous data. On a band-passed copy, `fla
 | **Outputs** | `neuro/meeg/mne/raw` · `report/html` |
 | **Container** | `brainlifemeeg/mne:1.12.1` |
 | **Resources** | 4 CPUs · 40 GB memory · 4 h walltime |
-| **Run it** | [brainlife.io/app/APP_ID](https://brainlife.io/app/APP_ID) |
+| **Run it** | [brainlife.io/app/6b21b0aa42aac8c923cdb5f5](https://brainlife.io/app/6b21b0aa42aac8c923cdb5f5) |
 
 #### Inputs
 
@@ -89,7 +89,7 @@ Runs a set of artifact detectors on continuous data. On a band-passed copy, `fla
 
 ### On brainlife.io
 
-1. Open the App at [brainlife.io/app/APP_ID](https://brainlife.io/app/APP_ID).
+1. Open the App at [brainlife.io/app/6b21b0aa42aac8c923cdb5f5](https://brainlife.io/app/6b21b0aa42aac8c923cdb5f5).
 2. Select the input `raw`: a `neuro/meeg/mne/raw` dataset from your project.
 3. Optionally adjust the detectors and their thresholds; set `eog_channels` if the data have no EOG channel.
 4. Press **Execute**.
@@ -197,7 +197,7 @@ After import/concatenation and before any filtering or epoching. The output keep
 
 If you use this App, please cite it, the software it builds on and brainlife.io:
 
-- Automatic Bad Channel and Artifact Detection for MEG/EEG Raw Data. brainlife.io App. [brainlife.io/app/APP_ID](https://brainlife.io/app/APP_ID)
+- Automatic Bad Channel and Artifact Detection for MEG/EEG Raw Data. brainlife.io App. [brainlife.io/app/6b21b0aa42aac8c923cdb5f5](https://brainlife.io/app/6b21b0aa42aac8c923cdb5f5)
 - Gramfort A, et al. MEG and EEG data analysis with MNE-Python. Front Neurosci 7(267):1-13 (2013). [doi:10.3389/fnins.2013.00267](https://doi.org/10.3389/fnins.2013.00267)
 - Hayashi S, Caron BA, Heinsfeld AS, et al. brainlife.io: a decentralized and open-source cloud platform to support neuroscience research. *Nature Methods* 21:809–813 (2024). [doi:10.1038/s41592-024-02237-2](https://doi.org/10.1038/s41592-024-02237-2)
 - Avesani P, McPherson B, Hayashi S, et al. The open diffusion data derivatives, brain data upcycling via integrated publishing of derivatives and reproducible open cloud services. *Scientific Data* 6:69 (2019). [doi:10.1038/s41597-019-0073-y](https://doi.org/10.1038/s41597-019-0073-y)
