@@ -401,355 +401,350 @@ def save_fig(fig, name):
 # --------------------------------------------------------------------------- #
 # main
 # --------------------------------------------------------------------------- #
-def main():
-    ensure_output_dirs('out_dir', 'out_figs', 'out_report')
-    config = load_config()
-    require_config_keys(config, ['raw'])
-    p = parse_config(config)
+ensure_output_dirs('out_dir', 'out_figs', 'out_report')
+config = load_config()
+require_config_keys(config, ['raw'])
+p = parse_config(config)
 
-    try:
-        raw = mne.io.read_raw_fif(config['raw'], preload=True, verbose='error')
-    except Exception as exc:  # noqa: BLE001 - reported cleanly
-        _fail(f"Could not read raw file {config['raw']!r}: {exc}")
-    sfreq = raw.info['sfreq']
-    duration = raw.n_times / sfreq
-    t_off = raw.first_time if raw.annotations.orig_time is not None else 0.0
-    add_raw_info_to_product(product_items, raw)
+try:
+    raw = mne.io.read_raw_fif(config['raw'], preload=True, verbose='error')
+except Exception as exc:  # noqa: BLE001 - reported cleanly
+    _fail(f"Could not read raw file {config['raw']!r}: {exc}")
+sfreq = raw.info['sfreq']
+duration = raw.n_times / sfreq
+t_off = raw.first_time if raw.annotations.orig_time is not None else 0.0
+add_raw_info_to_product(product_items, raw)
 
-    # ---- channels to analyse
-    if str(p['picks']).strip().lower() == 'data':
-        picks = list(mne.pick_types(raw.info, meg=True, eeg=True, ref_meg=False, exclude=[]))
-    else:
-        tokens = [t.strip() for t in str(p['picks']).split(',') if t.strip()]
-        picks = set()
-        types = raw.get_channel_types()
-        for tok in tokens:
-            if tok in DATA_TYPES:
-                picks |= {i for i, t in enumerate(types) if t == tok}
-            elif tok in raw.ch_names:
-                picks.add(raw.ch_names.index(tok))
-            else:
-                _fail(f"'picks': {tok!r} is neither a channel type ({', '.join(DATA_TYPES)}) "
-                      f"nor a channel name")
-        picks = sorted(i for i in picks if types[i] in DATA_TYPES)
-    if not picks:
-        _fail("No MEG/EEG data channels to analyse (check 'picks')")
+# ---- channels to analyse
+if str(p['picks']).strip().lower() == 'data':
+    picks = list(mne.pick_types(raw.info, meg=True, eeg=True, ref_meg=False, exclude=[]))
+else:
+    tokens = [t.strip() for t in str(p['picks']).split(',') if t.strip()]
+    picks = set()
     types = raw.get_channel_types()
-    picks_by_type = {t: [i for i in picks if types[i] == t] for t in DATA_TYPES}
-    picks_by_type = {t: v for t, v in picks_by_type.items() if v}
+    for tok in tokens:
+        if tok in DATA_TYPES:
+            picks |= {i for i, t in enumerate(types) if t == tok}
+        elif tok in raw.ch_names:
+            picks.add(raw.ch_names.index(tok))
+        else:
+            _fail(f"'picks': {tok!r} is neither a channel type ({', '.join(DATA_TYPES)}) "
+                  f"nor a channel name")
+    picks = sorted(i for i in picks if types[i] in DATA_TYPES)
+if not picks:
+    _fail("No MEG/EEG data channels to analyse (check 'picks')")
+types = raw.get_channel_types()
+picks_by_type = {t: [i for i in picks if types[i] == t] for t in DATA_TYPES}
+picks_by_type = {t: v for t, v in picks_by_type.items() if v}
 
-    def picks_of(ch_idx):
-        return picks_by_type[types[ch_idx]]
+def picks_of(ch_idx):
+    return picks_by_type[types[ch_idx]]
 
-    # ---- previous annotations
-    labels = {p[k] for k in LABEL_KEYS}
-    base = raw.annotations
-    if p['replace_previous'] and len(base):
-        drop = [i for i, d in enumerate(base.description) if d in labels]
-        if drop:
-            base = base.copy()
-            base.delete(drop)
-            add_info_to_product(product_items, f"Removed {len(drop)} annotation(s) from a "
-                                f"previous run (labels {sorted(labels)})")
-    raw.set_annotations(base)
-    existing_bads = list(raw.info['bads'])
+# ---- previous annotations
+labels = {p[k] for k in LABEL_KEYS}
+base = raw.annotations
+if p['replace_previous'] and len(base):
+    drop = [i for i, d in enumerate(base.description) if d in labels]
+    if drop:
+        base = base.copy()
+        base.delete(drop)
+        add_info_to_product(product_items, f"Removed {len(drop)} annotation(s) from a "
+                            f"previous run (labels {sorted(labels)})")
+raw.set_annotations(base)
+existing_bads = list(raw.info['bads'])
 
-    # ---- detection copy
-    l_freq, h_freq = p['filter']
-    if h_freq >= sfreq / 2:
-        h_freq = None if l_freq >= 0.45 * sfreq else float(np.floor(0.45 * sfreq))
-        add_info_to_product(product_items, f"filter: upper edge moved to {h_freq} Hz "
-                            f"(below Nyquist, {sfreq / 2:g} Hz)", 'warning')
-    raw_det = raw.copy()
-    raw_det.info['bads'] = []
-    raw_det.filter(l_freq, h_freq, picks=picks, verbose='error')
+# ---- detection copy
+l_freq, h_freq = p['filter']
+if h_freq >= sfreq / 2:
+    h_freq = None if l_freq >= 0.45 * sfreq else float(np.floor(0.45 * sfreq))
+    add_info_to_product(product_items, f"filter: upper edge moved to {h_freq} Hz "
+                        f"(below Nyquist, {sfreq / 2:g} Hz)", 'warning')
+raw_det = raw.copy()
+raw_det.info['bads'] = []
+raw_det.filter(l_freq, h_freq, picks=picks, verbose='error')
 
-    summary = []          # (detector, message) lines for the log/report/product
-    sections = []         # (title, html, [figure paths])
-    new_annots = []       # (label, [(t0, t1)])
-    bad_by = {}           # channel -> detector
+summary = []          # (detector, message) lines for the log/report/product
+sections = []         # (title, html, [figure paths])
+new_annots = []       # (label, [(t0, t1)])
+bad_by = {}           # channel -> detector
 
-    # ---- flat / ptp / steps: per channel, then decide
-    ch_results = channel_detectors(raw_det, picks_by_type, p)
-    pct = {det: {ch: 100 * covered(iv) / duration for ch, iv in res.items()}
-           for det, res in ch_results.items()}
-    for det, res in ch_results.items():
-        for ch in res:
-            if pct[det][ch] >= p['bad_percent']:
-                bad_by.setdefault(ch, det)
-    no_annot = set(bad_by) | set(existing_bads)
-    for det, res in ch_results.items():
-        label = p[f'{det}_label']
-        rejected = {ch for ch in res if pct[det][ch] >= p['bad_percent']}
-        annotated = {ch for ch in res if pct[det][ch] > 0 and ch not in no_annot}
-        segs = merge_intervals([iv for ch in annotated for iv in res[ch]])
-        segs = [s for s in segs if s[1] - s[0] >= p['min_duration']]
+# ---- flat / ptp / steps: per channel, then decide
+ch_results = channel_detectors(raw_det, picks_by_type, p)
+pct = {det: {ch: 100 * covered(iv) / duration for ch, iv in res.items()}
+       for det, res in ch_results.items()}
+for det, res in ch_results.items():
+    for ch in res:
+        if pct[det][ch] >= p['bad_percent']:
+            bad_by.setdefault(ch, det)
+no_annot = set(bad_by) | set(existing_bads)
+for det, res in ch_results.items():
+    label = p[f'{det}_label']
+    rejected = {ch for ch in res if pct[det][ch] >= p['bad_percent']}
+    annotated = {ch for ch in res if pct[det][ch] > 0 and ch not in no_annot}
+    segs = merge_intervals([iv for ch in annotated for iv in res[ch]])
+    segs = [s for s in segs if s[1] - s[0] >= p['min_duration']]
+    new_annots.append((label, [(s[0], s[1]) for s in segs]))
+    total = covered(segs)
+    msg = (f"{det}: {len(rejected)} channel(s) marked bad {sorted(rejected)}; "
+           f"{len(annotated)} channel(s) annotated only; {len(segs)} segment(s) labelled "
+           f"'{label}' ({total:.1f} s, {100 * total / duration:.1f} % of the recording)")
+    summary.append(msg)
+
+    # figure: % flagged per channel (one axis per type) + excerpts of worst channels
+    ranked = sorted([c for c in res if pct[det][c] > 0],
+                    key=lambda c: (c not in rejected, -pct[det][c]))
+    shown = ranked[:MAX_ROWS]
+    n_types = len(picks_by_type)
+    fig = plt.figure(figsize=(20, 2.2 * max(n_types, len(shown), 1)))
+    gs = fig.add_gridspec(1, 2, width_ratios=[1, 2.2])
+    gs_left = gs[0].subgridspec(n_types, 1)
+    for k, (t, tp) in enumerate(picks_by_type.items()):
+        names = [raw.ch_names[i] for i in tp]
+        plot_percent(fig.add_subplot(gs_left[k]), names, [pct[det][c] for c in names],
+                     rejected, annotated, p['bad_percent'], f"{det} ({t})")
+    if shown:
+        fmt = {'flat': "thr/ptp x{:.0f}", 'ptp': "ptp {:.1e}", 'steps': "jump x{:.0f} median"}
+        rows = []
+        for ch in shown:
+            worst = sorted(res[ch], key=lambda s: -s[2])[:N_SEGMENTS]
+            rows.append((ch, [(s[0], s[1], fmt[det].format(s[2])) for s in worst]))
+        plot_snippets(fig, gs[1], raw_det, rows, picks_of)
+    else:
+        ax = fig.add_subplot(gs[1])
+        ax.axis('off')
+        ax.text(0.5, 0.5, f"no channel flagged by {det}", ha='center', va='center')
+    fig.suptitle(f"{det}: channel marked bad when flagged >= {p['bad_percent']:g} % of the "
+                 f"time, otherwise segments labelled '{label}' (red: bad, orange: annotated)",
+                 fontsize=9)
+    path = save_fig(fig, f'autobad_{det}')
+    plt.close(fig)
+    cue = ""
+    if len(ranked) > MAX_ROWS:
+        cue = (f"<p><b>{len(ranked)} channels flagged: only the {MAX_ROWS} most flagged "
+               f"(bad channels first) are illustrated.</b></p>")
+    sections.append((f"{det} ({len(rejected)} bad, {len(segs)} segments)",
+                     f"<p>{msg}</p>{cue}", [path]))
+
+bad_set = set(existing_bads) | set(bad_by)
+
+# ---- muscle
+if p['muscle_enabled']:
+    label = p['muscle_label']
+    band, note = adapt_muscle_band(p['muscle_filter_freq'], sfreq)
+    if note:
+        add_info_to_product(product_items, note, 'warning')
+    m_type = next((t for t in DATA_TYPES if t in picks_by_type), None)
+    m_picks = [i for i in picks_by_type.get(m_type, []) if raw.ch_names[i] not in bad_set]
+    if band is None or not m_picks:
+        msg = note or "muscle: skipped, no good channel to analyse"
+        summary.append(msg)
+        sections.append(("muscle (skipped)", f"<p>{msg}</p>", []))
+    else:
+        # on the unfiltered data: the muscle band is above the detection filter
+        scores = muscle_scores(raw, m_picks, band)
+        mask = muscle_mask(scores, p['muscle_threshold'], sfreq, p['muscle_min_length_good'])
+        segs = mask_to_intervals(mask, sfreq, np.nan_to_num(scores))
         new_annots.append((label, [(s[0], s[1]) for s in segs]))
         total = covered(segs)
-        msg = (f"{det}: {len(rejected)} channel(s) marked bad {sorted(rejected)}; "
-               f"{len(annotated)} channel(s) annotated only; {len(segs)} segment(s) labelled "
-               f"'{label}' ({total:.1f} s, {100 * total / duration:.1f} % of the recording)")
+        msg = (f"muscle: {len(segs)} segment(s) labelled '{label}' ({total:.1f} s, "
+               f"{100 * total / duration:.1f} % of the recording; {m_type}, "
+               f"{band[0]:g}-{band[1]:g} Hz, z > {p['muscle_threshold']:g})")
         summary.append(msg)
-
-        # figure: % flagged per channel (one axis per type) + excerpts of worst channels
-        ranked = sorted([c for c in res if pct[det][c] > 0],
-                        key=lambda c: (c not in rejected, -pct[det][c]))
-        shown = ranked[:MAX_ROWS]
-        n_types = len(picks_by_type)
-        fig = plt.figure(figsize=(20, 2.2 * max(n_types, len(shown), 1)))
-        gs = fig.add_gridspec(1, 2, width_ratios=[1, 2.2])
-        gs_left = gs[0].subgridspec(n_types, 1)
-        for k, (t, tp) in enumerate(picks_by_type.items()):
-            names = [raw.ch_names[i] for i in tp]
-            plot_percent(fig.add_subplot(gs_left[k]), names, [pct[det][c] for c in names],
-                         rejected, annotated, p['bad_percent'], f"{det} ({t})")
-        if shown:
-            fmt = {'flat': "thr/ptp x{:.0f}", 'ptp': "ptp {:.1e}", 'steps': "jump x{:.0f} median"}
-            rows = []
-            for ch in shown:
-                worst = sorted(res[ch], key=lambda s: -s[2])[:N_SEGMENTS]
-                rows.append((ch, [(s[0], s[1], fmt[det].format(s[2])) for s in worst]))
-            plot_snippets(fig, gs[1], raw_det, rows, picks_of)
-        else:
-            ax = fig.add_subplot(gs[1])
-            ax.axis('off')
-            ax.text(0.5, 0.5, f"no channel flagged by {det}", ha='center', va='center')
-        fig.suptitle(f"{det}: channel marked bad when flagged >= {p['bad_percent']:g} % of the "
-                     f"time, otherwise segments labelled '{label}' (red: bad, orange: annotated)",
-                     fontsize=9)
-        path = save_fig(fig, f'autobad_{det}')
+        examples = sorted(segs, key=lambda s: -s[2])[:N_SEGMENTS]
+        fig = plt.figure(figsize=(16, 2.4 * max(1, len(examples))))
+        gs = fig.add_gridspec(1, 2, width_ratios=[1.3, 1])
+        ax = fig.add_subplot(gs[0])
+        ax.plot(raw.times, scores, color='0.3', lw=0.5)
+        ax.axhline(p['muscle_threshold'], color='darkorange', ls='--', lw=1)
+        for t0, t1, _ in segs:
+            ax.axvspan(t0, t1, color='crimson', alpha=0.25)
+        ax.set_xlabel('time (s)')
+        ax.set_ylabel(f'muscle z-score ({m_type})')
+        if examples:
+            sub = gs[1].subgridspec(len(examples), 1)
+            for k, (t0, t1, s) in enumerate(examples):
+                ax2 = fig.add_subplot(sub[k])
+                w0, w1 = max(0, t0 - 0.5), min(raw.times[-1], t1 + 0.5)
+                data, times = raw_det.get_data(picks=m_picks, tmin=w0, tmax=w1,
+                                               return_times=True)
+                ax2.plot(times, data.T, color='0.3', lw=0.3, alpha=0.5)
+                ax2.axvspan(t0, t1, color='crimson', alpha=0.15)
+                ax2.set_title(f"{t0:.1f}-{t1:.1f} s (max z {s:.1f})", fontsize=7)
+                ax2.tick_params(labelsize=6)
+        fig.suptitle(f"muscle: segments labelled '{label}'", fontsize=9)
+        path = save_fig(fig, 'autobad_muscle')
         plt.close(fig)
-        cue = ""
-        if len(ranked) > MAX_ROWS:
-            cue = (f"<p><b>{len(ranked)} channels flagged: only the {MAX_ROWS} most flagged "
-                   f"(bad channels first) are illustrated.</b></p>")
-        sections.append((f"{det} ({len(rejected)} bad, {len(segs)} segments)",
-                         f"<p>{msg}</p>{cue}", [path]))
+        sections.append((f"muscle ({len(segs)} segments)", f"<p>{msg}</p>", [path]))
 
+# ---- lof (outside segments marked bad so far)
+if p['lof_enabled']:
+    bad_iv = [(t0, t1) for lab, ivs in new_annots if lab.upper().startswith('BAD')
+              for t0, t1 in ivs]
+    keep = np.ones(raw.n_times, bool)
+    for t0, t1 in bad_iv:
+        keep[int(t0 * sfreq):int(np.ceil(t1 * sfreq))] = False
+    ex = ~np.isnan(raw_det.get_data(picks=picks[:1], reject_by_annotation='NaN')[0])
+    keep &= ex
+    msgs = []
+    for t, tp in picks_by_type.items():
+        good = [i for i in tp if raw.ch_names[i] not in bad_set]
+        if len(good) <= p['lof_n_neighbors']:
+            msgs.append(f"lof {t}: skipped, {len(good)} good channels <= n_neighbors")
+            continue
+        clean = raw_det.get_data(picks=good)[:, keep] if keep.sum() >= 10 * sfreq \
+            else raw_det.get_data(picks=good)
+        lof_raw = mne.io.RawArray(clean, mne.pick_info(raw_det.info, good), verbose='error')
+        del clean
+        found = mne.preprocessing.find_bad_channels_lof(
+            lof_raw, threshold=p['lof_threshold'], n_neighbors=p['lof_n_neighbors'],
+            verbose='error')
+        for ch in found:
+            bad_by.setdefault(ch, 'lof')
+        msgs.append(f"lof {t}: {len(found)} channel(s) marked bad {sorted(found)}")
     bad_set = set(existing_bads) | set(bad_by)
+    summary.extend(msgs)
+    sections.append(("lof", "<p>" + "<br>".join(msgs) + "</p>", []))
 
-    # ---- muscle
-    if p['muscle_enabled']:
-        label = p['muscle_label']
-        band, note = adapt_muscle_band(p['muscle_filter_freq'], sfreq)
-        if note:
-            add_info_to_product(product_items, note, 'warning')
-        m_type = next((t for t in DATA_TYPES if t in picks_by_type), None)
-        m_picks = [i for i in picks_by_type.get(m_type, []) if raw.ch_names[i] not in bad_set]
-        if band is None or not m_picks:
-            msg = note or "muscle: skipped, no good channel to analyse"
-            summary.append(msg)
-            sections.append(("muscle (skipped)", f"<p>{msg}</p>", []))
-        else:
-            # on the unfiltered data: the muscle band is above the detection filter
-            scores = muscle_scores(raw, m_picks, band)
-            mask = muscle_mask(scores, p['muscle_threshold'], sfreq, p['muscle_min_length_good'])
-            segs = mask_to_intervals(mask, sfreq, np.nan_to_num(scores))
-            new_annots.append((label, [(s[0], s[1]) for s in segs]))
-            total = covered(segs)
-            msg = (f"muscle: {len(segs)} segment(s) labelled '{label}' ({total:.1f} s, "
-                   f"{100 * total / duration:.1f} % of the recording; {m_type}, "
-                   f"{band[0]:g}-{band[1]:g} Hz, z > {p['muscle_threshold']:g})")
-            summary.append(msg)
-            examples = sorted(segs, key=lambda s: -s[2])[:N_SEGMENTS]
-            fig = plt.figure(figsize=(16, 2.4 * max(1, len(examples))))
-            gs = fig.add_gridspec(1, 2, width_ratios=[1.3, 1])
-            ax = fig.add_subplot(gs[0])
-            ax.plot(raw.times, scores, color='0.3', lw=0.5)
-            ax.axhline(p['muscle_threshold'], color='darkorange', ls='--', lw=1)
-            for t0, t1, _ in segs:
-                ax.axvspan(t0, t1, color='crimson', alpha=0.25)
-            ax.set_xlabel('time (s)')
-            ax.set_ylabel(f'muscle z-score ({m_type})')
-            if examples:
-                sub = gs[1].subgridspec(len(examples), 1)
-                for k, (t0, t1, s) in enumerate(examples):
-                    ax2 = fig.add_subplot(sub[k])
-                    w0, w1 = max(0, t0 - 0.5), min(raw.times[-1], t1 + 0.5)
-                    data, times = raw_det.get_data(picks=m_picks, tmin=w0, tmax=w1,
-                                                   return_times=True)
-                    ax2.plot(times, data.T, color='0.3', lw=0.3, alpha=0.5)
-                    ax2.axvspan(t0, t1, color='crimson', alpha=0.15)
-                    ax2.set_title(f"{t0:.1f}-{t1:.1f} s (max z {s:.1f})", fontsize=7)
-                    ax2.tick_params(labelsize=6)
-            fig.suptitle(f"muscle: segments labelled '{label}'", fontsize=9)
-            path = save_fig(fig, 'autobad_muscle')
-            plt.close(fig)
-            sections.append((f"muscle ({len(segs)} segments)", f"<p>{msg}</p>", [path]))
-
-    # ---- lof (outside segments marked bad so far)
-    if p['lof_enabled']:
-        bad_iv = [(t0, t1) for lab, ivs in new_annots if lab.upper().startswith('BAD')
-                  for t0, t1 in ivs]
-        keep = np.ones(raw.n_times, bool)
-        for t0, t1 in bad_iv:
-            keep[int(t0 * sfreq):int(np.ceil(t1 * sfreq))] = False
-        ex = ~np.isnan(raw_det.get_data(picks=picks[:1], reject_by_annotation='NaN')[0])
-        keep &= ex
-        msgs = []
-        for t, tp in picks_by_type.items():
-            good = [i for i in tp if raw.ch_names[i] not in bad_set]
-            if len(good) <= p['lof_n_neighbors']:
-                msgs.append(f"lof {t}: skipped, {len(good)} good channels <= n_neighbors")
-                continue
-            clean = raw_det.get_data(picks=good)[:, keep] if keep.sum() >= 10 * sfreq \
-                else raw_det.get_data(picks=good)
-            lof_raw = mne.io.RawArray(clean, mne.pick_info(raw_det.info, good), verbose='error')
-            del clean
-            found = mne.preprocessing.find_bad_channels_lof(
-                lof_raw, threshold=p['lof_threshold'], n_neighbors=p['lof_n_neighbors'],
-                verbose='error')
-            for ch in found:
-                bad_by.setdefault(ch, 'lof')
-            msgs.append(f"lof {t}: {len(found)} channel(s) marked bad {sorted(found)}")
-        bad_set = set(existing_bads) | set(bad_by)
-        summary.extend(msgs)
-        sections.append(("lof", "<p>" + "<br>".join(msgs) + "</p>", []))
-
-    # ---- blink / cardiac (events, never mark channels bad)
-    for det, kind in (('blink', 'eog'), ('cardiac', 'ecg')):
-        if not p[f'{det}_enabled']:
-            continue
-        label = p[f'{det}_label']
-        given = p['eog_channels'] if kind == 'eog' else p['ecg_channels']
-        missing = [c for c in given if c not in raw.ch_names]
-        if missing:
-            _fail(f"'{kind}_channels': channel(s) not found in the data: {missing}")
-        chs = given or [raw.ch_names[i] for i in
-                        mne.pick_types(raw.info, exclude=[], **{kind: True})]
-        if not chs:
-            msg = (f"{det}: skipped, no {kind.upper()} channel in the data and "
-                   f"'{kind}_channels' is empty")
-            summary.append(msg)
-            sections.append((f"{det} (skipped)", f"<p>{msg}</p>", []))
-            continue
-        try:
-            if kind == 'eog':
-                events = mne.preprocessing.find_eog_events(raw, ch_name=chs, verbose='error')
-            else:
-                events = mne.preprocessing.find_ecg_events(raw, ch_name=chs[0],
-                                                           verbose='error')[0]
-        except Exception as exc:  # noqa: BLE001 - detector failure is reported, not fatal
-            msg = f"{det}: detection failed on {chs} ({exc})"
-            add_info_to_product(product_items, msg, 'warning')
-            summary.append(msg)
-            sections.append((f"{det} (failed)", f"<p>{msg}</p>", []))
-            continue
-        t_ev = (events[:, 0] - raw.first_samp) / sfreq
-        dur = p['blink_duration'] if det == 'blink' else 0.0
-        segs = [(max(0.0, t - dur / 2), min(duration, t + dur / 2)) for t in t_ev]
-        new_annots.append((label, segs))
-        rate = 60 * len(t_ev) / duration
-        msg = f"{det}: {len(t_ev)} event(s) labelled '{label}' ({rate:.0f}/min) on {chs}"
+# ---- blink / cardiac (events, never mark channels bad)
+for det, kind in (('blink', 'eog'), ('cardiac', 'ecg')):
+    if not p[f'{det}_enabled']:
+        continue
+    label = p[f'{det}_label']
+    given = p['eog_channels'] if kind == 'eog' else p['ecg_channels']
+    missing = [c for c in given if c not in raw.ch_names]
+    if missing:
+        _fail(f"'{kind}_channels': channel(s) not found in the data: {missing}")
+    chs = given or [raw.ch_names[i] for i in
+                    mne.pick_types(raw.info, exclude=[], **{kind: True})]
+    if not chs:
+        msg = (f"{det}: skipped, no {kind.upper()} channel in the data and "
+               f"'{kind}_channels' is empty")
         summary.append(msg)
-        if det == 'blink' and (rate < 1 or rate > 60):
-            add_info_to_product(product_items, f"{msg}: unusual blink rate, check the "
-                                f"channel(s) used for detection", 'warning')
-        paths = []
-        if len(events) >= 2:
-            try:
-                ev = events.copy()
-                ev[:, 2] = 1
-                ref = chs[0]
-                # image of the detection channel only (preloaded), average of the
-                # data channels streamed without preloading (memory)
-                ep = mne.Epochs(raw_det, ev, tmin=-0.5, tmax=0.5, picks=[ref],
-                                baseline=(None, -0.3), reject_by_annotation=False,
-                                preload=True, verbose='error')
-                fig = ep.plot_image(picks=[ref], evoked=False, show=False,
-                                    vmin=lambda d: -np.percentile(np.abs(d), 95),
-                                    vmax=lambda d: np.percentile(np.abs(d), 95))[0]
-                paths.append(save_fig(fig, f'autobad_{det}_image'))
-                plt.close(fig)
-                del ep
-                evoked = mne.Epochs(raw_det, ev, tmin=-0.5, tmax=0.5, picks=picks,
-                                    baseline=(None, -0.3), reject_by_annotation=False,
-                                    preload=False, verbose='error').average()
-                for t in picks_by_type:
-                    if _positions(raw.info, picks_by_type[t]) is None:
-                        continue
-                    fig = evoked.plot_topomap(times=[-0.1, 0, 0.1], ch_type=t, show=False)
-                    paths.append(save_fig(fig, f'autobad_{det}_topo_{t}'))
-                    plt.close(fig)
-            except Exception as exc:  # noqa: BLE001 - figure only
-                add_info_to_product(product_items, f"{det}: figure failed ({exc})", 'warning')
-        sections.append((f"{det} ({len(t_ev)} events)", f"<p>{msg}</p>", paths))
-
-    # ---- combine
-    final_bads = sorted(bad_set, key=raw.ch_names.index)
-    orig_time = raw.annotations.orig_time
-    onsets, durs, descs = [], [], []
-    for lab, segs in new_annots:
-        for t0, t1 in segs:
-            onsets.append(t0 + t_off)
-            durs.append(t1 - t0)
-            descs.append(lab)
-    new = mne.Annotations(onsets, durs, descs, orig_time=orig_time)
-    raw.set_annotations(base + new)
-    raw.info['bads'] = final_bads
-
-    # ---- overview figure: annotation timeline
-    fig, ax = plt.subplots(figsize=(14, 0.5 + 0.45 * max(1, len(new_annots))))
-    for k, (lab, segs) in enumerate(new_annots):
-        for t0, t1 in segs:
-            ax.broken_barh([(t0, max(t1 - t0, duration / 2000))], (k - 0.4, 0.8),
-                           color='crimson' if lab.upper().startswith('BAD') else 'steelblue')
-    ax.set_yticks(range(len(new_annots)))
-    ax.set_yticklabels([f"{lab} ({len(s)})" for lab, s in new_annots], fontsize=8)
-    ax.set_xlim(0, duration)
-    ax.set_xlabel('time (s)')
-    ax.set_title("New annotations (red: labels MNE treats as bad by default)", fontsize=9)
-    timeline = save_fig(fig, 'autobad_timeline')
-    plt.close(fig)
-
-    del raw_det
-
-    # ---- save and check
-    out_path = os.path.join('out_dir', 'raw.fif')
-    raw.save(out_path, overwrite=True, verbose='error')
-    check = mne.io.read_raw_fif(out_path, verbose='error')
-    if len(check.annotations) < len(raw.annotations) or set(check.info['bads']) != set(final_bads):
-        _fail("Saved file does not reload with the same annotations and bad channels")
-
-    # ---- report
-    bad_rows = "".join(f"<tr><td>{c}</td><td>{'input' if c in existing_bads else bad_by[c]}</td></tr>"
-                       for c in final_bads) or "<tr><td colspan='2'><i>none</i></td></tr>"
-    bad_like = sorted({lab for lab, _ in new_annots if lab.upper().startswith('BAD')})
-    event_like = sorted({lab for lab, _ in new_annots if not lab.upper().startswith('BAD')})
-    report = mne.Report(title='Automatic bad channel and artifact detection', verbose='error')
-    report.add_html(
-        title='Summary',
-        html=("<p>" + "<br>".join(summary) + "</p>"
-              f"<p>Labels MNE treats as bad by default (reject_by_annotation): {bad_like}. "
-              f"Annotated as events only: {event_like}.</p>"
-              f"<table><tr><th>bad channel</th><th>reason</th></tr>{bad_rows}</table>"))
-    report.add_image(timeline, title='Annotation timeline')
-    for title, html, paths in sections:
-        report.add_html(title=title, html=html, section='detectors')
-        for k, path in enumerate(paths):
-            report.add_image(path, title=f"{title} - figure {k + 1}", section='detectors')
+        sections.append((f"{det} (skipped)", f"<p>{msg}</p>", []))
+        continue
     try:
-        fig = raw.compute_psd(picks=picks, fmax=min(sfreq / 2, 150), verbose='error').plot(show=False)
-        report.add_figure(fig, title='PSD (input data)')
-        plt.close(fig)
-    except Exception as exc:  # noqa: BLE001 - figure only
-        add_info_to_product(product_items, f"PSD figure failed ({exc})", 'warning')
-    report.save(os.path.join('out_report', 'report.html'), overwrite=True, open_browser=False,
-                verbose='error')
+        if kind == 'eog':
+            events = mne.preprocessing.find_eog_events(raw, ch_name=chs, verbose='error')
+        else:
+            events = mne.preprocessing.find_ecg_events(raw, ch_name=chs[0],
+                                                       verbose='error')[0]
+    except Exception as exc:  # noqa: BLE001 - detector failure is reported, not fatal
+        msg = f"{det}: detection failed on {chs} ({exc})"
+        add_info_to_product(product_items, msg, 'warning')
+        summary.append(msg)
+        sections.append((f"{det} (failed)", f"<p>{msg}</p>", []))
+        continue
+    t_ev = (events[:, 0] - raw.first_samp) / sfreq
+    dur = p['blink_duration'] if det == 'blink' else 0.0
+    segs = [(max(0.0, t - dur / 2), min(duration, t + dur / 2)) for t in t_ev]
+    new_annots.append((label, segs))
+    rate = 60 * len(t_ev) / duration
+    msg = f"{det}: {len(t_ev)} event(s) labelled '{label}' ({rate:.0f}/min) on {chs}"
+    summary.append(msg)
+    if det == 'blink' and (rate < 1 or rate > 60):
+        add_info_to_product(product_items, f"{msg}: unusual blink rate, check the "
+                            f"channel(s) used for detection", 'warning')
+    paths = []
+    if len(events) >= 2:
+        try:
+            ev = events.copy()
+            ev[:, 2] = 1
+            ref = chs[0]
+            # image of the detection channel only (preloaded), average of the
+            # data channels streamed without preloading (memory)
+            ep = mne.Epochs(raw_det, ev, tmin=-0.5, tmax=0.5, picks=[ref],
+                            baseline=(None, -0.3), reject_by_annotation=False,
+                            preload=True, verbose='error')
+            fig = ep.plot_image(picks=[ref], evoked=False, show=False,
+                                vmin=lambda d: -np.percentile(np.abs(d), 95),
+                                vmax=lambda d: np.percentile(np.abs(d), 95))[0]
+            paths.append(save_fig(fig, f'autobad_{det}_image'))
+            plt.close(fig)
+            del ep
+            evoked = mne.Epochs(raw_det, ev, tmin=-0.5, tmax=0.5, picks=picks,
+                                baseline=(None, -0.3), reject_by_annotation=False,
+                                preload=False, verbose='error').average()
+            for t in picks_by_type:
+                if _positions(raw.info, picks_by_type[t]) is None:
+                    continue
+                fig = evoked.plot_topomap(times=[-0.1, 0, 0.1], ch_type=t, show=False)
+                paths.append(save_fig(fig, f'autobad_{det}_topo_{t}'))
+                plt.close(fig)
+        except Exception as exc:  # noqa: BLE001 - figure only
+            add_info_to_product(product_items, f"{det}: figure failed ({exc})", 'warning')
+    sections.append((f"{det} ({len(t_ev)} events)", f"<p>{msg}</p>", paths))
 
-    # ---- product
-    for line in summary:
-        print(line)
-        add_info_to_product(product_items, line)
-    add_info_to_product(product_items,
-                        f"{len(final_bads)} bad channel(s) in total: {final_bads}; "
-                        f"{len(new)} annotation(s) added", 'success')
-    add_image_to_product(product_items, 'Annotation timeline', filepath=timeline)
-    for title, _, paths in sections:
-        for path in paths:
-            add_image_to_product(product_items, title, filepath=path)
-    create_product_json(product_items)
+# ---- combine
+final_bads = sorted(bad_set, key=raw.ch_names.index)
+orig_time = raw.annotations.orig_time
+onsets, durs, descs = [], [], []
+for lab, segs in new_annots:
+    for t0, t1 in segs:
+        onsets.append(t0 + t_off)
+        durs.append(t1 - t0)
+        descs.append(lab)
+new = mne.Annotations(onsets, durs, descs, orig_time=orig_time)
+raw.set_annotations(base + new)
+raw.info['bads'] = final_bads
 
+# ---- overview figure: annotation timeline
+fig, ax = plt.subplots(figsize=(14, 0.5 + 0.45 * max(1, len(new_annots))))
+for k, (lab, segs) in enumerate(new_annots):
+    for t0, t1 in segs:
+        ax.broken_barh([(t0, max(t1 - t0, duration / 2000))], (k - 0.4, 0.8),
+                       color='crimson' if lab.upper().startswith('BAD') else 'steelblue')
+ax.set_yticks(range(len(new_annots)))
+ax.set_yticklabels([f"{lab} ({len(s)})" for lab, s in new_annots], fontsize=8)
+ax.set_xlim(0, duration)
+ax.set_xlabel('time (s)')
+ax.set_title("New annotations (red: labels MNE treats as bad by default)", fontsize=9)
+timeline = save_fig(fig, 'autobad_timeline')
+plt.close(fig)
 
-if __name__ == '__main__':
-    main()
+del raw_det
+
+# ---- save and check
+out_path = os.path.join('out_dir', 'raw.fif')
+raw.save(out_path, overwrite=True, verbose='error')
+check = mne.io.read_raw_fif(out_path, verbose='error')
+if len(check.annotations) < len(raw.annotations) or set(check.info['bads']) != set(final_bads):
+    _fail("Saved file does not reload with the same annotations and bad channels")
+
+# ---- report
+bad_rows = "".join(f"<tr><td>{c}</td><td>{'input' if c in existing_bads else bad_by[c]}</td></tr>"
+                   for c in final_bads) or "<tr><td colspan='2'><i>none</i></td></tr>"
+bad_like = sorted({lab for lab, _ in new_annots if lab.upper().startswith('BAD')})
+event_like = sorted({lab for lab, _ in new_annots if not lab.upper().startswith('BAD')})
+report = mne.Report(title='Automatic bad channel and artifact detection', verbose='error')
+report.add_html(
+    title='Summary',
+    html=("<p>" + "<br>".join(summary) + "</p>"
+          f"<p>Labels MNE treats as bad by default (reject_by_annotation): {bad_like}. "
+          f"Annotated as events only: {event_like}.</p>"
+          f"<table><tr><th>bad channel</th><th>reason</th></tr>{bad_rows}</table>"))
+report.add_image(timeline, title='Annotation timeline')
+for title, html, paths in sections:
+    report.add_html(title=title, html=html, section='detectors')
+    for k, path in enumerate(paths):
+        report.add_image(path, title=f"{title} - figure {k + 1}", section='detectors')
+try:
+    fig = raw.compute_psd(picks=picks, fmax=min(sfreq / 2, 150), verbose='error').plot(show=False)
+    report.add_figure(fig, title='PSD (input data)')
+    plt.close(fig)
+except Exception as exc:  # noqa: BLE001 - figure only
+    add_info_to_product(product_items, f"PSD figure failed ({exc})", 'warning')
+report.save(os.path.join('out_report', 'report.html'), overwrite=True, open_browser=False,
+            verbose='error')
+
+# ---- product
+for line in summary:
+    print(line)
+    add_info_to_product(product_items, line)
+add_info_to_product(product_items,
+                    f"{len(final_bads)} bad channel(s) in total: {final_bads}; "
+                    f"{len(new)} annotation(s) added", 'success')
+add_image_to_product(product_items, 'Annotation timeline', filepath=timeline)
+for title, _, paths in sections:
+    for path in paths:
+        add_image_to_product(product_items, title, filepath=path)
+create_product_json(product_items)
