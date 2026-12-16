@@ -104,7 +104,6 @@ product_items = []
 # --------------------------------------------------------------------------- #
 def _fail(message):
     """Report an error in product.json and on stderr, then exit cleanly."""
-    print(f"ERROR: {message}", file=sys.stderr, flush=True)
     add_info_to_product(product_items, message, 'error')
     create_product_json(product_items)
     sys.exit(1)
