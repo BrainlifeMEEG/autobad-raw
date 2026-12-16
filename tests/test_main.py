@@ -211,7 +211,7 @@ def test_missing_raw_fails_cleanly(tmp_path):
     assert 'Traceback' not in proc.stderr
 
 
-def _steps_raw(path):
+def _steps_raw(path):  # noqa: D401
     """Steps on 12 of 32 channels every 10 s, no muscle activity at all."""
     rng = np.random.default_rng(1)
     mont = mne.channels.make_standard_montage('standard_1020')
@@ -220,7 +220,7 @@ def _steps_raw(path):
     data = rng.standard_normal((N_EEG, n)) * 10e-6
     for t in np.arange(10.0, DURATION - 5, 10.0):
         chs = rng.choice(N_EEG, 12, replace=False)
-        data[chs, int(t * 500):] += rng.choice([-1, 1], (12, 1)) * 300e-6
+        data[chs, int(t * 500):] += rng.choice([-1, 1], (12, 1)) * 2e-3
     raw = mne.io.RawArray(data, info, verbose=False)
     raw.set_montage(mont)
     raw.save(str(path), overwrite=True, verbose=False)
@@ -229,7 +229,7 @@ def _steps_raw(path):
 
 @pytest.mark.parametrize('exclude', [True, False])
 def test_muscle_ignores_steps(tmp_path, exclude):
-    path = _steps_raw(tmp_path / 'in.fif')
+    path = _steps_raw(tmp_path / 'in_raw.fif')
     proc, _ = run_app(tmp_path, {'raw': path, 'blink_enabled': False,
                                  'muscle_exclude_detected': exclude})
     assert proc.returncode == 0, proc.stderr
