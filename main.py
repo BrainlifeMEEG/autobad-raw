@@ -69,10 +69,12 @@ CHUNK = 32            # channels processed at once (memory bound)
 SNIPPET_WIN = 2.0     # s, length of a signal excerpt in the figures
 N_NEIGHBORS = 4       # neighbours drawn next to a flagged channel
 N_SEGMENTS = 3        # excerpts per channel (columns)
+MUSCLE_PAD = 0.2      # s around flat/ptp/steps segments left out of the muscle z-score
 MAX_ROWS = 10         # channels illustrated per detector (rows)
 
 DEFAULTS = {
     'picks': 'data',
+    'exclude': '',
     'filter': '1,100',
     'window': 1.0,
     'min_duration': 0.05,
@@ -86,6 +88,7 @@ DEFAULTS = {
     'steps_factor': 50.0, 'steps_pad': 0.1,
     'muscle_enabled': True, 'muscle_label': 'BAD_muscle',
     'muscle_threshold': 5.0, 'muscle_filter_freq': '110,140', 'muscle_min_length_good': 0.2,
+    'muscle_exclude_detected': True,
     'lof_enabled': False, 'lof_threshold': 1.5, 'lof_n_neighbors': 20,
     'blink_enabled': True, 'blink_label': 'blink', 'eog_channels': '', 'blink_duration': 0.5,
     'cardiac_enabled': False, 'cardiac_label': 'cardiac', 'ecg_channels': '',
@@ -168,6 +171,7 @@ def _label(config, key):
 
 def parse_config(config):
     p = {k: _get(config, k) for k in ('picks',)}
+    p['exclude'] = _names(config, 'exclude')
     p['filter'] = _band(config, 'filter')
     p['window'] = _number(config, 'window', low=0)
     p['min_duration'] = _number(config, 'min_duration', low=0, low_inclusive=True)
@@ -189,6 +193,7 @@ def parse_config(config):
     p['muscle_filter_freq'] = _band(config, 'muscle_filter_freq')
     p['muscle_min_length_good'] = _number(config, 'muscle_min_length_good', low=0,
                                           low_inclusive=True)
+    p['muscle_exclude_detected'] = _bool(config, 'muscle_exclude_detected')
     p['lof_threshold'] = _number(config, 'lof_threshold', low=0)
     n_neighbors = _number(config, 'lof_n_neighbors', low=1)
     if n_neighbors != int(n_neighbors):
@@ -284,11 +289,17 @@ def channel_detectors(raw_det, picks_by_type, p):
     return results
 
 
-def muscle_scores(raw, picks, band):
+def muscle_scores(raw, picks, band, exclude=()):
     """z-scored band envelope summed across channels (MNE's annotate_muscle_zscore),
-    computed in chunks of channels. Returns scores with NaN on already-bad segments."""
+    computed in chunks of channels. Returns scores with NaN on already-bad segments
+    and on the ``exclude`` intervals (seconds from the first sample), which are left
+    out of the z-score as well."""
     sfreq = raw.info['sfreq']
     keep = ~np.isnan(raw.get_data(picks=picks[:1], reject_by_annotation='NaN')[0])
+    for t0, t1 in exclude:
+        keep[max(0, int(np.floor(t0 * sfreq))):int(np.ceil(t1 * sfreq)) + 1] = False
+    if not keep.any():
+        return np.full(raw.n_times, np.nan)
     n_fft = next_fast_len(raw.n_times)
     total = np.zeros(int(keep.sum()))
     for c0 in range(0, len(picks), CHUNK):
@@ -431,8 +442,14 @@ else:
             _fail(f"'picks': {tok!r} is neither a channel type ({', '.join(DATA_TYPES)}) "
                   f"nor a channel name")
     picks = sorted(i for i in picks if types[i] in DATA_TYPES)
+missing = [c for c in p['exclude'] if c not in raw.ch_names]
+if missing:
+    _fail(f"'exclude': channel(s) not found in the data: {missing}")
+picks = [i for i in picks if raw.ch_names[i] not in p['exclude']]
 if not picks:
-    _fail("No MEG/EEG data channels to analyse (check 'picks')")
+    _fail("No MEG/EEG data channels to analyse (check 'picks' and 'exclude')")
+if p['exclude']:
+    add_info_to_product(product_items, f"Left out of detection (kept unchanged): {p['exclude']}")
 types = raw.get_channel_types()
 picks_by_type = {t: [i for i in picks if types[i] == t] for t in DATA_TYPES}
 picks_by_type = {t: v for t, v in picks_by_type.items() if v}
@@ -541,14 +558,24 @@ if p['muscle_enabled']:
         sections.append(("muscle (skipped)", f"<p>{msg}</p>", []))
     else:
         # on the unfiltered data: the muscle band is above the detection filter
-        scores = muscle_scores(raw, m_picks, band)
+        # a jump or a large deflection is broadband and has energy in the muscle band:
+        # leave the segments already labelled by flat/ptp/steps out of the z-score
+        exclude = []
+        if p['muscle_exclude_detected']:
+            exclude = merge_intervals(
+                [(max(0.0, t0 - MUSCLE_PAD), t1 + MUSCLE_PAD, 0.0)
+                 for lab, segs in new_annots for t0, t1 in segs])
+            exclude = [(s[0], s[1]) for s in exclude]
+        scores = muscle_scores(raw, m_picks, band, exclude)
         mask = muscle_mask(scores, p['muscle_threshold'], sfreq, p['muscle_min_length_good'])
         segs = mask_to_intervals(mask, sfreq, np.nan_to_num(scores))
         new_annots.append((label, [(s[0], s[1]) for s in segs]))
         total = covered(segs)
         msg = (f"muscle: {len(segs)} segment(s) labelled '{label}' ({total:.1f} s, "
                f"{100 * total / duration:.1f} % of the recording; {m_type}, "
-               f"{band[0]:g}-{band[1]:g} Hz, z > {p['muscle_threshold']:g})")
+               f"{band[0]:g}-{band[1]:g} Hz, z > {p['muscle_threshold']:g}"
+               + (f"; {covered([(a, b, 0) for a, b in exclude]):.1f} s already labelled by "
+                  f"flat/ptp/steps left out" if exclude else "") + ")")
         summary.append(msg)
         examples = sorted(segs, key=lambda s: -s[2])[:N_SEGMENTS]
         fig = plt.figure(figsize=(16, 2.4 * max(1, len(examples))))
@@ -717,19 +744,34 @@ bad_like = sorted({lab for lab, _ in new_annots if lab.upper().startswith('BAD')
 event_like = sorted({lab for lab, _ in new_annots if not lab.upper().startswith('BAD')})
 report = mne.Report(title='Automatic bad channel and artifact detection', verbose='error')
 report.add_html(
-    title='Summary',
+    title='Summary', tags=('summary',),
     html=("<p>" + "<br>".join(summary) + "</p>"
           f"<p>Labels MNE treats as bad by default (reject_by_annotation): {bad_like}. "
           f"Annotated as events only: {event_like}.</p>"
           f"<table><tr><th>bad channel</th><th>reason</th></tr>{bad_rows}</table>"))
-report.add_image(timeline, title='Annotation timeline')
+report.add_image(timeline, title='Annotation timeline', tags=('timeline',))
 for title, html, paths in sections:
-    report.add_html(title=title, html=html, section='detectors')
+    tag = title.split()[0]          # detector name
+    report.add_html(title=title, html=html, section='detectors', tags=(tag,))
     for k, path in enumerate(paths):
-        report.add_image(path, title=f"{title} - figure {k + 1}", section='detectors')
+        report.add_image(path, title=f"{title} - figure {k + 1}", section='detectors',
+                         tags=(tag,))
+psd_picks = [i for i in picks if raw.ch_names[i] not in final_bads]
+psd_left_out = sorted(set(raw.ch_names[i] for i in picks) - set(raw.ch_names[i] for i in psd_picks))
 try:
-    fig = raw.compute_psd(picks=picks, fmax=min(sfreq / 2, 150), verbose='error').plot(show=False)
-    report.add_figure(fig, title='PSD (input data)')
+    if not psd_picks:
+        raise ValueError("no good channel left")
+    # whole recording, artifacts included: segments between BAD annotations can be
+    # shorter than the Welch window
+    fig = raw.compute_psd(picks=psd_picks, fmax=min(sfreq / 2, 150),
+                          reject_by_annotation=False, verbose='error').plot(show=False)
+    psd_note = ""
+    if psd_left_out:
+        psd_note = (f"{len(psd_left_out)} bad channel(s) left out of the PSD: "
+                    f"{psd_left_out}")
+        add_info_to_product(product_items, psd_note, 'warning')
+    report.add_figure(fig, title='PSD (input data, good channels)', caption=psd_note or None,
+                      tags=('psd',))
     plt.close(fig)
 except Exception as exc:  # noqa: BLE001 - figure only
     add_info_to_product(product_items, f"PSD figure failed ({exc})", 'warning')

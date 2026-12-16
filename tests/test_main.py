@@ -177,12 +177,24 @@ def test_eog_proxy_channel(tmp_path):
     assert len([a for a in ann if a[2] == 'blink']) >= 0.8 * len(BLINK_TIMES)
 
 
+def test_exclude_channel(tmp_path):
+    path = make_raw(tmp_path / 'in.fif')
+    flat = mne.channels.make_standard_montage('standard_1020').ch_names[FLAT_CH]
+    proc, msgs = run_app(tmp_path, {'raw': path, 'exclude': flat, 'muscle_enabled': False})
+    assert proc.returncode == 0, proc.stderr
+    raw, ann = output(tmp_path)
+    assert flat not in raw.info['bads']
+    assert hits(ann, 'BAD_step', 39.8, 40.7)
+    assert any(flat in m for t, m in msgs if t == 'info')
+
+
 @pytest.mark.parametrize('cfg, text', [
     ({'bad_percent': 150}, 'bad_percent'),
     ({'ptp_eeg': 'abc'}, 'ptp_eeg'),
     ({'muscle_filter_freq': '140,110'}, 'muscle_filter_freq'),
     ({'blink_label': 'BAD_flat'}, 'distinct'),
     ({'eog_channels': 'NOPE'}, 'NOPE'),
+    ({'exclude': 'NOPE'}, 'NOPE'),
     ({'flat_enabled': 'maybe'}, 'flat_enabled'),
 ])
 def test_invalid_parameters_fail_cleanly(tmp_path, cfg, text):
@@ -197,3 +209,35 @@ def test_missing_raw_fails_cleanly(tmp_path):
     proc, msgs = run_app(tmp_path, {})
     assert proc.returncode == 1
     assert 'Traceback' not in proc.stderr
+
+
+def _steps_raw(path):
+    """Steps on 12 of 32 channels every 10 s, no muscle activity at all."""
+    rng = np.random.default_rng(1)
+    mont = mne.channels.make_standard_montage('standard_1020')
+    info = mne.create_info(mont.ch_names[:N_EEG], 500.0, 'eeg')
+    n = int(DURATION * 500)
+    data = rng.standard_normal((N_EEG, n)) * 10e-6
+    for t in np.arange(10.0, DURATION - 5, 10.0):
+        chs = rng.choice(N_EEG, 12, replace=False)
+        data[chs, int(t * 500):] += rng.choice([-1, 1], (12, 1)) * 300e-6
+    raw = mne.io.RawArray(data, info, verbose=False)
+    raw.set_montage(mont)
+    raw.save(str(path), overwrite=True, verbose=False)
+    return str(path)
+
+
+@pytest.mark.parametrize('exclude', [True, False])
+def test_muscle_ignores_steps(tmp_path, exclude):
+    path = _steps_raw(tmp_path / 'in.fif')
+    proc, _ = run_app(tmp_path, {'raw': path, 'blink_enabled': False,
+                                 'muscle_exclude_detected': exclude})
+    assert proc.returncode == 0, proc.stderr
+    _, ann = output(tmp_path)
+    n_steps = len(np.arange(10.0, DURATION - 5, 10.0))
+    assert len([a for a in ann if a[2] == 'BAD_step']) >= n_steps
+    n_muscle = len([a for a in ann if a[2] == 'BAD_muscle'])
+    if exclude:
+        assert n_muscle == 0
+    else:   # the behaviour the option corrects: steps read as muscle
+        assert n_muscle > 0

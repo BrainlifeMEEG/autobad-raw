@@ -41,11 +41,12 @@ Runs a set of artifact detectors on continuous data. On a band-passed copy, `fla
 | `out_report` | `report/html` | HTML QC report (`report.html`) with a summary, the bad channels and their reason, and one section per detector. |
 
 <details>
-<summary><b>Parameters</b> (35)</summary>
+<summary><b>Parameters</b> (37)</summary>
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `picks` | string | `data` | Channels to analyse: `data` (all MEG and EEG channels), or a comma-separated list of channel types (`mag`, `grad`, `eeg`) and/or channel names. |
+| `exclude` | string | `""` | Comma-separated channels left out of every detector (e.g. a reference channel that is flat by design); they are kept unchanged in the output and never marked bad. Names must exist in the data. |
 | `filter` | string | `1,100` | Band-pass `low,high` (Hz) of the copy used by `flat`, `ptp`, `steps` and `lof`, and for the figures. The output data are not filtered. The upper edge is lowered below Nyquist if needed. |
 | `window` | number | `1.0` | Length (s) of the sliding windows, with half overlap, in which `flat` and `ptp` measure peak-to-peak amplitude. |
 | `min_duration` | number | `0.05` | Segments shorter than this (s) are not annotated by `flat`, `ptp` and `steps`. |
@@ -70,6 +71,7 @@ Runs a set of artifact detectors on continuous data. On a band-passed copy, `fla
 | `muscle_threshold` | number | `5` | z-score above which data are annotated as muscle. |
 | `muscle_filter_freq` | string | `110,140` | Band `low,high` (Hz) of the muscle envelope. If it reaches 90 % of Nyquist, the App uses the highest 30 Hz band below that (warning), or skips the detector if that band would start below 60 Hz. |
 | `muscle_min_length_good` | number | `0.2` | Artifact-free gaps shorter than this (s) between muscle segments are merged into them. |
+| `muscle_exclude_detected` | boolean | `true` | Leave the segments labelled by `flat`, `ptp` and `steps` (plus 0.2 s on each side) out of the muscle z-score. A jump or a large deflection has energy in the muscle band and would otherwise be labelled muscle as well, and its outliers would inflate the z-score. Set `false` to score muscle on the whole recording. |
 | `lof_enabled` | boolean | `false` | Run the `lof` detector: `mne.preprocessing.find_bad_channels_lof` per channel type, on data outside the segments annotated with a label starting with `BAD`. Marks channels bad, never annotates. |
 | `lof_threshold` | number | `1.5` | LOF score above which a channel is marked bad. |
 | `lof_n_neighbors` | integer | `20` | Number of neighbours for LOF; the detector is skipped for a channel type with that many good channels or fewer. |
@@ -128,11 +130,12 @@ You need Singularity/Apptainer, which pulls the image `brainlifemeeg/mne:1.12.1`
 
 ## Configuration Parameters
 
-The input path is the config key `raw`; the other keys are the parameters below. A key that is absent or blank takes its default. Amplitudes are in SI units (V, T, T/m). Every parameter is checked before use; an invalid value (or an `eog_channels`/`ecg_channels` name missing from the data) stops the App with an error in `product.json` and on stderr.
+The input path is the config key `raw`; the other keys are the parameters below. A key that is absent or blank takes its default. Amplitudes are in SI units (V, T, T/m). Every parameter is checked before use; an invalid value (or an `exclude`, `eog_channels` or `ecg_channels` name missing from the data) stops the App with an error in `product.json` and on stderr.
 
 | key | type | default | description |
 |---|---|---|---|
 | `picks` | string | `data` | Channels to analyse: `data` (all MEG and EEG channels), or a comma-separated list of channel types (`mag`, `grad`, `eeg`) and/or channel names. |
+| `exclude` | string | `""` | Comma-separated channels left out of every detector (e.g. a reference channel that is flat by design); they are kept unchanged in the output and never marked bad. Names must exist in the data. |
 | `filter` | string | `1,100` | Band-pass `low,high` (Hz) of the copy used by `flat`, `ptp`, `steps` and `lof`, and for the figures. The output data are not filtered. The upper edge is lowered below Nyquist if needed. |
 | `window` | number | `1.0` | Length (s) of the sliding windows, with half overlap, in which `flat` and `ptp` measure peak-to-peak amplitude. |
 | `min_duration` | number | `0.05` | Segments shorter than this (s) are not annotated by `flat`, `ptp` and `steps`. |
@@ -157,6 +160,7 @@ The input path is the config key `raw`; the other keys are the parameters below.
 | `muscle_threshold` | number | `5` | z-score above which data are annotated as muscle. |
 | `muscle_filter_freq` | string | `110,140` | Band `low,high` (Hz) of the muscle envelope. If it reaches 90 % of Nyquist, the App uses the highest 30 Hz band below that (warning), or skips the detector if that band would start below 60 Hz. |
 | `muscle_min_length_good` | number | `0.2` | Artifact-free gaps shorter than this (s) between muscle segments are merged into them. |
+| `muscle_exclude_detected` | boolean | `true` | Leave the segments labelled by `flat`, `ptp` and `steps` (plus 0.2 s on each side) out of the muscle z-score. A jump or a large deflection has energy in the muscle band and would otherwise be labelled muscle as well, and its outliers would inflate the z-score. Set `false` to score muscle on the whole recording. |
 | `lof_enabled` | boolean | `false` | Run the `lof` detector: `mne.preprocessing.find_bad_channels_lof` per channel type, on data outside the segments annotated with a label starting with `BAD`. Marks channels bad, never annotates. |
 | `lof_threshold` | number | `1.5` | LOF score above which a channel is marked bad. |
 | `lof_n_neighbors` | integer | `20` | Number of neighbours for LOF; the detector is skipped for a channel type with that many good channels or fewer. |
@@ -178,7 +182,7 @@ python3 -m pytest tests
 
 ## Technical Details
 
-- Detection order: `flat`, `ptp` and `steps` are computed for every channel first; the channels they mark bad (and those already bad in the input) then do not annotate and are left out of `muscle` and `lof`. `lof` runs after `muscle` and ignores every segment whose label starts with `BAD`.
+- Detection order: `flat`, `ptp` and `steps` are computed for every channel first; the channels they mark bad (and those already bad in the input) then do not annotate and are left out of `muscle` and `lof`. With `muscle_exclude_detected` (default), `muscle` also ignores the segments labelled by `flat`, `ptp` and `steps`, so it reports only muscle activity not already covered by them. `lof` runs after `muscle` and ignores every segment whose label starts with `BAD`.
 - Data are processed in chunks of 32 channels so that memory stays at about twice the size of the recording.
 - Annotations are global (not tied to channels). The report names, for each detector, which channels were flagged.
 - Blinks and heartbeats never mark channels bad. A blink rate below 1/min or above 60/min is reported as a warning, as it usually means the detection channel is not right.
